@@ -6,6 +6,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'intro.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -86,7 +87,7 @@ class _PlayerState extends State<PlayerPage> {
   int lastSaved = 0;
   bool ready = false;
 
-  String get folderKey => 'intro:${File(widget.path).parent.path}';
+  String get introKey => 'intro:${widget.path}';
   String get posKey => 'pos:${widget.path}';
 
   @override
@@ -106,7 +107,6 @@ class _PlayerState extends State<PlayerPage> {
     if (saved.inSeconds > 10 && saved < total - const Duration(seconds: 30)) {
       await player.seek(saved);
     }
-    await findIntro();
     ready = true;
     subs.add(player.stream.position.listen((p) {
       final inside = start != null && p >= start! && p < end!;
@@ -116,6 +116,7 @@ class _PlayerState extends State<PlayerPage> {
         prefs!.setInt(posKey, lastSaved);
       }
     }));
+    await findIntro();
   }
 
   // Chapter markers win; otherwise use the times marked for this folder.
@@ -132,7 +133,33 @@ class _PlayerState extends State<PlayerPage> {
         return;
       }
     }
-    final m = prefs!.getStringList(folderKey);
+    var m = prefs!.getStringList(introKey);
+    if (m == null && canDetect) {
+      if (!mounted) return;
+      say('Looking for the intro...');
+      try {
+        final dir = File(widget.path).parent;
+        final episodes = dir
+            .listSync()
+            .whereType<File>()
+            .map((f) => f.path)
+            .where((p) => exts.any(p.toLowerCase().endsWith))
+            .toList()
+          ..sort();
+        final found = await detectIntro(widget.path, episodes);
+        if (!mounted) return;
+        // A manual mark made while we were searching wins.
+        m = prefs!.getStringList(introKey);
+        if (m == null && found != null) {
+          m = [for (final d in found) '${d.inMilliseconds}'];
+          prefs!.setStringList(introKey, m);
+        }
+        say(m == null ? 'No intro found.' : 'Intro found.');
+      } catch (e) {
+        if (mounted) say('Intro detection failed: $e');
+        return;
+      }
+    }
     if (m != null) {
       start = Duration(milliseconds: int.parse(m[0]));
       end = Duration(milliseconds: int.parse(m[1]));
@@ -151,8 +178,8 @@ class _PlayerState extends State<PlayerPage> {
     } else if (markStart != null && now > markStart!) {
       start = markStart;
       end = now;
-      prefs!.setStringList(folderKey, ['${start!.inMilliseconds}', '${end!.inMilliseconds}']);
-      say('Intro saved for this folder.');
+      prefs!.setStringList(introKey, ['${start!.inMilliseconds}', '${end!.inMilliseconds}']);
+      say('Intro saved for this episode.');
     } else {
       say('Mark the start first.');
     }
